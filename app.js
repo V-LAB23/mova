@@ -1,6 +1,6 @@
 'use strict'
 const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),now=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Jakarta'}),pad=n=>String(n).padStart(2,'0'),fmt=d=>new Date(d+'T12:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})
-const groups=['KPKP2','Perekonomian','LHK & ESDM','TU','Pimpinan'], units=['Kelautan dan Perikanan','Pertanian dan Peternakan','Ketahanan Pangan','Ekonomi Makro','Perindustrian dan Perdagangan, Koperasi dan UKM','Penanaman Modal, Pariwisata dan Ekonomi Kreatif','Lingkungan Hidup dan Kehutanan','Energi dan Sumber Daya Mineral','Tata Usaha'],parentOf=[0,0,0,1,1,1,2,2,3],statuses=['Menunggu paraf','SPT terbit','Terealisasi','Batal']
+const groups=['KPKP2','Perekonomian','LHK & ESDM','TU','Pimpinan','Anonymous'], units=['Kelautan dan Perikanan','Pertanian dan Peternakan','Ketahanan Pangan','Ekonomi Makro','Perindustrian dan Perdagangan, Koperasi dan UKM','Penanaman Modal, Pariwisata dan Ekonomi Kreatif','Lingkungan Hidup dan Kehutanan','Energi dan Sumber Daya Mineral','Tata Usaha','Tanpa subbag'],parentOf=[0,0,0,1,1,1,2,2,3,5],statuses=['Menunggu paraf','SPT terbit','Terealisasi','Batal']
 const opts=arr=>arr.map((v,i)=>'<option value="'+i+'">'+esc(v)+'</option>').join(''),online=!!config.url, key='mova-local-v1',box=$('box'), tabs=[...document.querySelectorAll('nav button')]
 let staffCode=''
 if(online){
@@ -15,7 +15,7 @@ let db,tab=0,filtered=[],token='',timer,busy=false,epoch=0
 function toast(s){clearTimeout(timer);$('toast').textContent=s;timer=setTimeout(()=>$('toast').textContent='',4200)}
 function modal(title,html){box.innerHTML='<button class="close" onclick="box.close()" aria-label="Tutup">×</button><h2>'+esc(title)+'</h2>'+html+'<div id="warn" role="alert"></div>';if(!box.open)box.showModal();box.scrollTop=0}
 function error(e){if(box.open&&$('warn'))$('warn').textContent=e.message;else toast(e.message)}
-const who=id=>db.people.find(p=>p.id===id),nameOf=id=>who(id)?.nama||'—',range=t=>fmt(t.start)+(t.start===t.end?'':' – '+fmt(t.end)),badge=t=>'<span class="badge s'+statuses.indexOf(t.status)+'">'+esc(t.status)+'</span>',active=t=>t.status!=='Batal'
+const who=id=>db.people.find(p=>p.id===id),nameOf=id=>id==="anonymous"?"Anonymous":who(id)?.nama||'—',range=t=>fmt(t.start)+(t.start===t.end?'':' – '+fmt(t.end)),badge=t=>'<span class="badge s'+statuses.indexOf(t.status)+'">'+esc(t.status)+'</span>',active=t=>t.status!=='Batal'
 function demo(){
  const people=Array.from({length:46},(_,i)=>{let unit=[3,9,14,18,23,28,32,37,41].filter(n=>i+1>=n).length-1;let group=i<2?4:i<16?0:i<30?1:i<40?2:3
  return {id:'d'+i,nama:['Aji Pratama','Rini Kusuma','Dian Putri','Yoga Aditya','Maya Laras','Dimas Wira','Ayu Sekar','Budi Utomo','Raka Satria','Lia Puspita','Bayu Saputra','Ratna Sari'][i]||'Pegawai '+pad(i+1),source:'internal',face:['LS','PS','P','L'][i%4],color:[0,1,16,30].includes(i)?'#ea4335':[2,8,13,17,22,27,31,36,40].includes(i)?'#ff00ff':'#10162f',unit:i<2||[16,30].includes(i)?null:unit,group}})
@@ -110,7 +110,7 @@ function render(){
  return '<td class="'+cls(d)+'" data-person="'+esc(p.id)+'" data-date="'+d+'">'+(t?'<button data-trip="'+esc(t.id)+'" title="'+esc(t.city+' · '+range(t)+' · '+t.title)+'" class="bar s'+statuses.indexOf(t.status)+'" style="width:calc('+100*span+'% + '+(span-5)+'px)">'+esc(span===1?t.city.slice(0,2):t.city)+'</button>':'')+'</td>'
  }).join('')+'</tr>'}).join('')+'</tbody></table>'+(people.length?'':'<div class="empty">Pegawai tidak ditemukan</div>')
  }else if(tab===1){
- view.innerHTML='<div class="list">'+(groups.slice(0,4).map((group,i)=>{
+ view.innerHTML='<div class="list">'+(groups.map((group,i)=>{
  const list=filtered.filter(t=>parentOf[t.unit]===i)
  return list.length?'<h3>'+group+' · '+list.length+' perjalanan</h3>'+units.map((unit,j)=>{const rows=list.filter(t=>t.unit===j);return rows.length?'<small>'+esc(unit.toUpperCase())+'</small>'+rows.map(t=>'<details><summary><time>'+range(t)+'</time> <b>'+esc(t.title)+'</b></summary>'+info(t)+'<button data-trip="'+esc(t.id)+'">Lihat jadwal</button></details>').join('')+'<br>':''}).join(''):''}).join('')||'Belum ada perjalanan dalam pilihan ini.')+'</div>'
  }else view.innerHTML='<div class="list">'+(db.history.filter(e=>match(e.trip)).map((e,i)=>'<details><summary>'+esc(new Date(e.time).toLocaleString('id-ID'))+' · '+esc(e.trip.title)+' · v'+Number(e.trip.rev)+' '+badge(e.trip)+'</summary>'+info(e.trip)+'</details>').join('')||'Belum ada perubahan untuk periode perjalanan ini.')+'</div>'
@@ -127,10 +127,10 @@ function detail(t){
 }
 function form(t=null,date=now(),person=''){
  const ids=t?.ids||[person]
- modal(t?'Revisi perjalanan':'Jadwal baru','<form id="entry"><label>Nama pembuat SPT<select required id="maker"><option value="">Pilih pembuat</option>'+db.people.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.nama)+'</option>').join('')+'</select></label><label>Subbag / Pokja<select required id="unit"><option value="">Pilih Subbag penanggung jawab</option>'+opts(units)+'</select></label><span id="dept" class="muted"></span><label>Nama perjalanan<input required id="title" maxlength="500"></label><label>Tujuan<input required id="city" maxlength="120"></label><div class="pair"><label>Mulai<input type="date" required id="start"></label><label>Selesai<input type="date" required id="end"></label></div><label>Peserta<input type="search" id="pick" placeholder="Cari nama"></label><div class="people">'+db.people.map(p=>'<label><input type="checkbox" value="'+esc(p.id)+'" '+(ids.includes(p.id)?'checked':'')+'>'+esc(p.nama)+'<em class="danger"></em></label>').join('')+'</div><p id="chosen"></p><div class="pair"><label>Status<select id="status">'+opts(statuses.slice(0,3))+'</select></label><label>Nomor SPT<input id="number"></label></div><div id="clash" class="danger"></div><div class="actions"><button type="submit" class="mint" id="lock">Kunci jadwal</button></div></form>')
+ modal(t?'Revisi perjalanan':'Jadwal baru','<form id="entry"><label>Nama pembuat SPT<select required id="maker"><option value="">Pilih pembuat</option><option value="anonymous">Anonymous</option>'+db.people.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.nama)+'</option>').join('')+'</select></label><label>Subbag / Pokja<select required id="unit"><option value="">Pilih Subbag penanggung jawab</option>'+opts(units)+'</select></label><span id="dept" class="muted"></span><label>Nama perjalanan<input required id="title" maxlength="500"></label><label>Tujuan<input required id="city" maxlength="120"></label><div class="pair"><label>Mulai<input type="date" required id="start"></label><label>Selesai<input type="date" required id="end"></label></div><label>Peserta<input type="search" id="pick" placeholder="Cari nama"></label><div class="people">'+db.people.map(p=>'<label><input type="checkbox" value="'+esc(p.id)+'" '+(ids.includes(p.id)?'checked':'')+'>'+esc(p.nama)+'<em class="danger"></em></label>').join('')+'</div><p id="chosen"></p><div class="pair"><label>Status<select id="status">'+opts(statuses.slice(0,3))+'</select></label><label>Nomor SPT<input id="number"></label></div><div id="clash" class="danger"></div><div class="actions"><button type="submit" class="mint" id="lock">Kunci jadwal</button></div></form>')
  for(const k of ['title','city','number','maker'])$(k).value=t?.[k]||''
  $('start').value=t?.start||date;$('end').value=t?.end||date;$('status').value=t?statuses.indexOf(t.status):0
- function assign(){let p=who($('maker').value);$('unit').disabled=p?.unit!=null;$('unit').value=p?.unit??''}
+ function assign(){let p=$('maker').value==='anonymous'?{unit:9}:who($('maker').value);$('unit').options[10].disabled=p?.unit!==9;$('unit').disabled=p?.unit!=null;$('unit').value=p?.unit??''}
  if(db.staff){$('status').disabled=true;$('number').disabled=true;$('number').placeholder='Diisi admin'}
  assign();if(t)$('unit').value=t.unit
  const checks=[...box.querySelectorAll('[type=checkbox]')],picked=()=>checks.filter(c=>c.checked).map(c=>c.value)
@@ -188,7 +188,7 @@ $('export').onclick=()=>{
  let w=XLSX.utils.book_new(),s=XLSX.utils.aoa_to_sheet(rows);s['!cols']=[20,40,35,14,14,50,25,20,20,80,16].map(wch=>({wch}));s['!autofilter']={ref:s['!ref']};XLSX.utils.book_append_sheet(w,s,'Rekapan');XLSX.writeFile(w,'MOVA-'+$('month').value+'.xlsx')
 }
 function switchTo(i){
- tab=i;$('group').innerHTML='<option value="">Semua bagian</option>'+opts(i?groups.slice(0,4):groups);$('search').value='';$('view').scrollTop=0;render()
+ tab=i;$('group').innerHTML='<option value="">Semua bagian</option>'+opts(i?groups:groups.slice(0,5));$('search').value='';$('view').scrollTop=0;render()
 }
 tabs.forEach((b,i)=>b.onclick=()=>switchTo(i))
 $('lisa').href=config.lisa;$('month').value=now().slice(0,7)
