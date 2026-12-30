@@ -41,7 +41,7 @@ async function parseMaster(file){
 }
 async function remote(path,data){
  const r=await fetch(config.url.replace(/\/$/,'')+path,{method:'POST',headers:{apikey:config.key,...token?{Authorization:'Bearer '+token}:{},'Content-Type':'application/json'},body:JSON.stringify(data)})
- const res=await r.json();if(!r.ok)throw Error(res.message||res.msg||'Gagal terhubung');return res
+ const res=await r.json();if(!r.ok)throw Error(r.status===404?'Pengelola perlu menjalankan MOVA-LISA-V1.7.sql di Supabase.':res.message||res.msg||'Gagal terhubung');return res
 }
 function conflict(t,base=db){return base.trips.find(x=>active(x)&&x.id!==t.id&&x.start<=t.end&&x.end>=t.start&&x.ids.some(id=>t.ids.includes(id)))}
 async function run(op='read',payload={}){
@@ -53,6 +53,12 @@ async function run(op='read',payload={}){
  let next
  if(online){
  if(token)next=await remote('/rest/v1/rpc/mova_api',{op,payload})
+ else if(!staffCode){
+ if(op!=='read')throw Error('Gunakan LISA untuk pengajuan baru.')
+ const period=$('month').value||now().slice(0,7)
+ const data=await remote('/rest/v1/rpc/mova_calendar_v1',{period})
+ next={...data,period,publicView:true,staff:true,trips:[],history:[]}
+ }
  else{
  next=await remote('/rest/v1/rpc/mova_staff',{op,payload,access_code:staffCode})
  localStorage.setItem('mova.staff.'+config.url,staffCode)
@@ -77,7 +83,9 @@ async function run(op='read',payload={}){
  if(seq!==epoch)return
  const changed=JSON.stringify(db)!==JSON.stringify(next);db=next
  if(op!=='read'){box.close();toast(op==='save'?'Jadwal diperbarui':'Pengaturan disimpan')}
+ tabs[1].hidden=!!db.publicView
  tabs[2].hidden=!!db.staff
+ if(db.publicView&&tab!==0)switchTo(0)
  if(db.staff&&tab===2)switchTo(0)
  if(changed||op!=='read')render()
  $('sync').textContent=online?'Sinkron · '+new Date().toLocaleTimeString('id-ID'):db.demo?'Simulasi · data fiktif':'Lokal · perangkat ini'
@@ -90,13 +98,21 @@ function render(){
  document.querySelector('h1').textContent=['Perjalanan Dinas','Rekapan SPT','Riwayat SPT'][tab]
  document.querySelector('main').style.setProperty('--paper',tabs[tab].style.getPropertyValue('--tab'))
  tabs.forEach((b,i)=>b.classList.toggle('active',i===tab))
- $('mode').textContent=online?'BERSAMA':db.demo?'DEMO':'LOKAL'
+ $('mode').textContent=db.publicView?'KALENDER':online?'BERSAMA':db.demo?'DEMO':'LOKAL'
  $('count').textContent='Biro Perekonomian · '+db.people.length+' pegawai'
- $('export').hidden=tab!==1;$('add').hidden=!db.people.length
+ $('export').hidden=tab!==1;$('add').hidden=!!db.publicView||!db.people.length
  $('search').placeholder=tab?'Cari kegiatan / pembuat':'Cari nama pegawai'
  const match=t=>t.start<=last&&t.end>=first&&(g===''||parentOf[t.unit]===+g)&&[t.title,t.city,t.number,t.status,units[t.unit],nameOf(t.maker),...t.ids.map(nameOf)].join(' ').toLowerCase().includes(q)
  const trips=db.trips.filter(active),today=trips.filter(t=>t.start<=now()&&t.end>=now())
  $('stats').innerHTML=[['Tersedia',db.people.length-new Set(today.flatMap(t=>t.ids)).size],['Menunggu paraf',today.filter(t=>t.status===statuses[0]).flatMap(t=>t.ids).length],['SPT terbit',today.filter(t=>t.status===statuses[1]).flatMap(t=>t.ids).length],['Terealisasi',today.filter(t=>t.status===statuses[2]).flatMap(t=>t.ids).length]].map(([s,n])=>'<div><b>'+n+'</b>'+s+'</div>').join('')
+ const foot=document.querySelectorAll('footer span')
+ foot[0].hidden=foot[2].hidden=!!db.publicView
+ foot[1].lastChild.textContent=db.publicView?'Bertugas':'SPT terbit'
+ if(db.publicView){
+ const used=(db.days[now()]||[]).length
+ $('stats').innerHTML='<div><b>'+(db.people.length-used)+'</b>Tersedia</div><div><b>'+used+'</b>Bertugas</div>'
+ if(month!==db.period){view.innerHTML='<div class="empty">Memuat kalender…</div>';return}
+ }
  if(!db.people.length){view.innerHTML='<div class="empty">Master belum tersedia. Admin dapat mengimpor Excel melalui Pengaturan.</div>';return}
  filtered=trips.filter(match).sort((a,b)=>a.start.localeCompare(b.start))
  const dates=Array.from({length:days},(_,i)=>month+'-'+pad(i+1)),weekday=d=>new Date(d+'T12:00').getDay(),cls=d=>(db.holidays[d]?'off':[0,6].includes(weekday(d))?'week':'')+(d===now()?' current':'')
@@ -106,6 +122,10 @@ function render(){
  view.innerHTML='<table style="--days:'+days+';min-width:'+(width+days*30)+'px"><thead><tr><th style="width:'+width+'px">Nama pegawai · '+people.length+'</th>'+dates.map(d=>'<th class="'+cls(d)+'" title="'+esc(db.holidays[d]||fmt(d))+'"><span>'+['Min','Sen','Sel','Rab','Kam','Jum','Sab'][weekday(d)]+'</span>'+Number(d.slice(-2))+'</th>').join('')+'</tr></thead><tbody>'+people.map(p=>{
  const ts=trips.filter(t=>t.ids.includes(p.id)&&t.start<=last&&t.end>=first)
  return '<tr><td><div class="person" style="color:'+(/^#[a-f0-9]{6}$/i.test(p.color)?p.color:'#111')+'" title="'+esc(units[p.unit]||groups[p.group])+'"><svg viewBox="-26 -26 52 52">'+artFace(p)+'</svg>'+esc(p.nama.split(',')[0])+'</div></td>'+dates.map((d,i)=>{
+ if(db.publicView){
+ const occupied=db.days[d]?.includes(p.id),label=occupied?'Bertugas':'Tersedia'
+ return '<td class="'+cls(d)+'" title="'+esc(p.nama+' · '+fmt(d)+' · '+label)+'" style="cursor:default">'+(occupied?'<span class="bar s1" style="width:calc(100% - 4px);display:grid;place-items:center" aria-label="Bertugas">●</span>':'')+'</td>'
+ }
  let t=ts.find(t=>t.start===d||i===0&&t.start<first),span=t?(t.end>last?days:+t.end.slice(-2))-i:0
  return '<td class="'+cls(d)+'" data-person="'+esc(p.id)+'" data-date="'+d+'">'+(t?'<button data-trip="'+esc(t.id)+'" title="'+esc(t.city+' · '+range(t)+' · '+t.title)+'" class="bar s'+statuses.indexOf(t.status)+'" style="width:calc('+100*span+'% + '+(span-5)+'px)">'+esc(span===1?t.city.slice(0,2):t.city)+'</button>':'')+'</td>'
  }).join('')+'</tr>'}).join('')+'</tbody></table>'+(people.length?'':'<div class="empty">Pegawai tidak ditemukan</div>')
@@ -116,7 +136,7 @@ function render(){
  }else view.innerHTML='<div class="list">'+(db.history.filter(e=>match(e.trip)).map((e,i)=>'<details><summary>'+esc(new Date(e.time).toLocaleString('id-ID'))+' · '+esc(e.trip.title)+' · v'+Number(e.trip.rev)+' '+badge(e.trip)+'</summary>'+info(e.trip)+'</details>').join('')||'Belum ada perubahan untuk periode perjalanan ini.')+'</div>'
  view.scrollLeft=left;view.scrollTop=top
 }
-function info(t){return '<p>'+badge(t)+' '+esc(t.number)+'</p><p>'+range(t)+' · '+esc(t.city)+'</p><p>Pembuat SPT · <b>'+esc(nameOf(t.maker))+'</b><br>'+esc(groups[parentOf[t.unit]]+' / '+units[t.unit])+'</p><b>Peserta ('+t.ids.length+')</b><ol>'+t.ids.map(id=>'<li>'+esc(nameOf(id))+'</li>').join('')+'</ol>'}
+function info(t){return (t.source==='LISA publik'?'<p>Pengajuan LISA · Identitas belum diverifikasi</p>':'')+'<p>'+badge(t)+' '+esc(t.number)+'</p><p>'+range(t)+' · '+esc(t.city)+'</p><p>Pembuat SPT · <b>'+esc(nameOf(t.maker))+'</b><br>'+esc(groups[parentOf[t.unit]]+' / '+units[t.unit])+'</p><b>Peserta ('+t.ids.length+')</b><ol>'+t.ids.map(id=>'<li>'+esc(nameOf(id))+'</li>').join('')+'</ol>'}
 function detail(t){
  const edit=!db.staff&&(db.admin||t.owner===db.uid)
  modal(t.title,info(t)+(edit&&active(t)?'<div class="actions"><button class="danger" id="cancel">Batalkan SPT</button><button id="edit" class="mint">Revisi / isi nomor</button></div>':''))
@@ -165,6 +185,10 @@ function form(t=null,date=now(),person=''){
  }
 }
 function settings(){
+ if(db?.publicView){
+ modal('Kalender MOVA','<p>Kalender menampilkan ketersediaan pegawai. Untuk membuat SPT, buka LISA. Rekapan tersedia melalui tautan staf.</p><button id="priv">Masuk pengelola</button>')
+ $('priv').onclick=login;return
+ }
  if(db?.staff){
  modal('Akses staf','<p>Jadwal baru langsung terkunci. Hubungi pengelola untuk revisi atau pembatalan.</p><button id="priv">Masuk pengelola</button> <button id="forget">Lupakan akses</button>')
  $('priv').onclick=login;$('forget').onclick=forget;return
@@ -188,37 +212,45 @@ $('export').onclick=()=>{
  let w=XLSX.utils.book_new(),s=XLSX.utils.aoa_to_sheet(rows);s['!cols']=[20,40,35,14,14,50,25,20,20,80,16].map(wch=>({wch}));s['!autofilter']={ref:s['!ref']};XLSX.utils.book_append_sheet(w,s,'Rekapan');XLSX.writeFile(w,'MOVA-'+$('month').value+'.xlsx')
 }
 function switchTo(i){
+ if(db?.publicView&&i)return
  tab=i;$('group').innerHTML='<option value="">Semua bagian</option>'+opts(i?groups:groups.slice(0,5));$('search').value='';$('view').scrollTop=0;render()
 }
 tabs.forEach((b,i)=>b.onclick=()=>switchTo(i))
 $('lisa').href=config.lisa;$('month').value=now().slice(0,7)
 $('settings').onclick=()=>db?settings():login();$('add').onclick=()=>form(null,$('month').value===now().slice(0,7)?now():$('month').value+'-01')
 $('view').onclick=e=>{
+ if(!db||db.publicView)return
  let b=e.target.closest('[data-trip]'),c=e.target.closest('[data-person]')
  if(b)detail(db.trips.find(t=>t.id===b.dataset.trip))
  else if(c){let {date,person}=c.dataset,t=db.trips.find(t=>active(t)&&t.ids.includes(person)&&t.start<=date&&t.end>=date);t?detail(t):form(null,date,person)}
 }
-for(let k of ['group','search','month'])$(k).oninput=render
-$('back').onclick=()=>{$('month').stepDown();render()};$('next').onclick=()=>{$('month').stepUp();render()}
-$('today').onclick=()=>{$('month').value=now().slice(0,7);render();document.querySelector('th.current')?.scrollIntoView({inline:'center',block:'nearest'})}
+function monthChange(){render();if(db?.publicView||!db)syncStaff()}
+for(let k of ['group','search'])$(k).oninput=render
+$('month').oninput=monthChange
+$('back').onclick=()=>{$('month').stepDown();monthChange()};$('next').onclick=()=>{$('month').stepUp();monthChange()}
+$('today').onclick=()=>{$('month').value=now().slice(0,7);monthChange();document.querySelector('th.current')?.scrollIntoView({inline:'center',block:'nearest'})}
 $('month').onclick=()=>{try{$('month').showPicker()}catch{}}
-switchTo(0);lucide.createIcons()
+switchTo(0);lucide.createIcons();tabs[1].hidden=tabs[2].hidden=$('add').hidden=$('export').hidden=true
 function forget(){localStorage.removeItem('mova.staff.'+config.url);location.reload()}
 function gate(msg){
  $('mode').textContent='MOVA';$('add').hidden=true;tabs[2].hidden=true
- $('view').innerHTML='<div class="empty"><h2>Buka tautan staf MOVA</h2><p>'+esc(msg)+'</p><button id="manage">Masuk pengelola</button> <button id="retry">Muat ulang</button></div>'
+ $('view').innerHTML='<div class="empty"><h2>Kalender belum tersedia</h2><p>'+esc(msg)+'</p><button id="manage">Masuk pengelola</button> <button id="retry">Muat ulang</button></div>'
  $('manage').onclick=login;$('retry').onclick=()=>location.reload()
 }
 async function syncStaff(){
  if(busy)return
  try{await run()}catch(e){
- if(!db||e.message.includes('Tautan staf')){
+ if(!token&&staffCode&&e.message.includes('Tautan staf')){
+ staffCode='';localStorage.removeItem('mova.staff.'+config.url);box.close();db=null;filtered=[];switchTo(0);gate('Memuat kalender…');return syncStaff()
+ }
+ if(!db){
  db=null;box.close();$('stats').innerHTML='';$('count').textContent='';filtered=[];$('sync').textContent='';gate(e.message)
  }else $('sync').textContent='Gagal sinkron · muat ulang'
  }
 }
 if(online){
- if(staffCode)syncStaff();else gate('Gunakan tautan khusus dari pengelola untuk membuka kalender tanpa login.')
+ syncStaff()
+ window.addEventListener('focus',()=>{if(!box.open)syncStaff()})
  setInterval(()=>{if(!document.hidden&&db)syncStaff()},15000)
 }
 else{run().catch(error);window.onstorage=e=>{if(e.key===key)run().catch(error)}}
